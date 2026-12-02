@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"fmt"
@@ -6,11 +6,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/store"
-	"github.com/poamslayer/discord-cli/internal/term"
 )
 
-func (a *app) configCommands() []*cobra.Command {
+func (a *commandSet) configCommands() []*cobra.Command {
 	set := &cobra.Command{
 		Use:   "set <key> <value>",
 		Short: "Set a configuration key (default-guild)",
@@ -38,8 +38,8 @@ func (a *app) configCommands() []*cobra.Command {
 	return []*cobra.Command{set, get}
 }
 
-func (a *app) configSet(cmd *cobra.Command, key, value string) error {
-	cfg, err := store.LoadConfig(a.paths())
+func (a *commandSet) configSet(cmd *cobra.Command, key, value string) error {
+	cfg, err := store.LoadConfig(a.Paths())
 	if err != nil {
 		return err
 	}
@@ -50,32 +50,32 @@ func (a *app) configSet(cmd *cobra.Command, key, value string) error {
 			return err
 		}
 		cfg.DefaultGuild = value
-		if err := store.SaveConfig(a.paths(), cfg); err != nil {
+		if err := store.SaveConfig(a.Paths(), cfg); err != nil {
 			return err
 		}
-		a.notice("default-guild set to %q (%s, %s)", value, g.Name, g.ID)
-		if a.flags.JSON {
-			return term.WriteJSON(a.stdout(), map[string]any{"default-guild": value, "guild": namedJSON{ID: g.ID, Name: g.Name}})
+		a.Notice("default-guild set to %q (%s, %s)", value, g.Name, g.ID)
+		if a.Options.JSON {
+			return a.WriteJSON(map[string]any{"default-guild": value, "guild": namedJSON{ID: g.ID, Name: g.Name}})
 		}
 		return nil
 	}
-	return UsageError("unknown configuration key %q", key).WithHint("Keys: %s", strings.Join(store.ConfigKeys, ", "))
+	return cliruntime.UsageError("unknown configuration key %q", key).WithHint("Keys: %s", strings.Join(store.ConfigKeys, ", "))
 }
 
-func (a *app) configGet(key string) error {
-	cfg, err := store.LoadConfig(a.paths())
+func (a *commandSet) configGet(key string) error {
+	cfg, err := store.LoadConfig(a.Paths())
 	if err != nil {
 		return err
 	}
 	if key != "" {
 		v, ok := cfg.Get(key)
 		if !ok {
-			return UsageError("unknown configuration key %q", key).WithHint("Keys: %s", strings.Join(store.ConfigKeys, ", "))
+			return cliruntime.UsageError("unknown configuration key %q", key).WithHint("Keys: %s", strings.Join(store.ConfigKeys, ", "))
 		}
-		if a.flags.JSON {
-			return term.WriteJSON(a.stdout(), map[string]string{key: v})
+		if a.Options.JSON {
+			return a.WriteJSON(map[string]string{key: v})
 		}
-		fmt.Fprintln(a.stdout(), v)
+		fmt.Fprintln(a.Env.Stdout, v)
 		return nil
 	}
 	all := map[string]string{}
@@ -83,16 +83,16 @@ func (a *app) configGet(key string) error {
 		v, _ := cfg.Get(k)
 		all[k] = v
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), all)
+	if a.Options.JSON {
+		return a.WriteJSON(all)
 	}
 	for _, k := range store.ConfigKeys {
 		v := all[k]
 		if v == "" {
-			v = a.out.Dim("(unset)")
+			v = a.Style.Dim("(unset)")
 		}
-		fmt.Fprintf(a.stdout(), "%s = %s\n", k, v)
+		fmt.Fprintf(a.Env.Stdout, "%s = %s\n", k, v)
 	}
-	fmt.Fprintf(a.stdout(), "%s\n", a.out.Dim("file: "+a.paths().ConfigFile()))
+	fmt.Fprintf(a.Env.Stdout, "%s\n", a.Style.Dim("file: "+a.Paths().ConfigFile()))
 	return nil
 }

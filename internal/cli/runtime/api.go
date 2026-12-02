@@ -1,4 +1,4 @@
-package cli
+package cliruntime
 
 import (
 	"context"
@@ -8,15 +8,15 @@ import (
 	"github.com/poamslayer/discord-cli/internal/store"
 )
 
-// paths resolves the run's directories from the environment.
-func (a *app) paths() store.Paths {
-	return store.PathsFromEnv(a.env.Getenv)
+// Paths resolves the run's directories from the environment.
+func (a *Invocation) Paths() store.Paths {
+	return store.PathsFromEnv(a.Env.Getenv)
 }
 
 // token loads the user token, printing the one-line notice when it came from
 // the environment.
-func (a *app) token() (string, store.TokenSource, error) {
-	tok, src, err := store.LoadToken(a.paths(), a.env.Getenv)
+func (a *Invocation) token() (string, store.TokenSource, error) {
+	tok, src, err := store.LoadToken(a.Paths(), a.Env.Getenv)
 	if err != nil {
 		if errors.Is(err, store.ErrNoToken) {
 			return "", "", Errorf(ExitAuth, "no user token found").
@@ -25,13 +25,13 @@ func (a *app) token() (string, store.TokenSource, error) {
 		return "", "", err
 	}
 	if src == store.TokenFromEnvironment {
-		a.notice("Using DISCORD_TOKEN from the environment; run 'discord auth set' to store it in a file only you can read.")
+		a.Notice("Using DISCORD_TOKEN from the environment; run 'discord auth set' to store it in a file only you can read.")
 	}
 	return tok, src, nil
 }
 
-// client builds the Discord client for this run.
-func (a *app) client() (*discord.Client, store.TokenSource, error) {
+// Client builds the Discord client for this run.
+func (a *Invocation) Client() (*discord.Client, store.TokenSource, error) {
 	if a.api != nil {
 		return a.api, a.tokenSource, nil
 	}
@@ -39,17 +39,17 @@ func (a *app) client() (*discord.Client, store.TokenSource, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	c := discord.New(a.env.APIBaseURL, tok, discord.LocalTimezone(a.env.Getenv), a.flags.Timeout, a.env.Sleep)
-	if a.env.StderrIsTerminal {
-		c.Notice = func(s string) { a.notice("%s", s) }
+	c := discord.New(a.Env.APIBaseURL, tok, discord.LocalTimezone(a.Env.Getenv), a.Options.Timeout, a.Env.Sleep)
+	if a.Env.StderrIsTerminal {
+		c.Notice = func(s string) { a.Notice("%s", s) }
 	}
 	a.api = c
 	a.tokenSource = src
 	return c, src, nil
 }
 
-// apiError turns a client error into an ExitError with the right code.
-func (a *app) apiError(err error) error {
+// MapAPIError turns a client error into an ExitError with the right code.
+func MapAPIError(err error) error {
 	if err == nil {
 		return nil
 	}

@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 
 	"github.com/poamslayer/discord-cli/internal/discord"
 	"github.com/poamslayer/discord-cli/internal/export"
-	"github.com/poamslayer/discord-cli/internal/term"
 )
 
 // exportResultJSON is the JSON for one exported channel, thread, or DM.
@@ -36,25 +35,25 @@ func toExportResultJSON(g discord.Guild, ch discord.Channel, res export.Result) 
 }
 
 // exportRunner builds the export runner for this run.
-func (a *app) exportRunner(full bool) (*export.Runner, error) {
-	c, _, err := a.client()
+func (a *commandSet) exportRunner(full bool) (*export.Runner, error) {
+	c, _, err := a.Client()
 	if err != nil {
 		return nil, err
 	}
 	if a.metaStore == nil {
-		a.metaStore = export.NewMetaStore(a.env.Now)
+		a.metaStore = export.NewMetaStore(a.Env.Now)
 	}
 	return &export.Runner{
 		Client:    c,
-		Locations: a.paths().ReadLocations(),
+		Locations: a.Paths().ReadLocations(),
 		Meta:      a.metaStore,
 		Full:      full,
 	}, nil
 }
 
 // channelTarget says where a channel's or thread's export goes.
-func (a *app) channelTarget(g discord.Guild, ch discord.Channel, parent *discord.Channel) export.Target {
-	guildDir := filepath.Join(a.paths().ExportsDir(), export.GuildDirName(g.Name))
+func (a *commandSet) channelTarget(g discord.Guild, ch discord.Channel, parent *discord.Channel) export.Target {
+	guildDir := filepath.Join(a.Paths().ExportsDir(), export.GuildDirName(g.Name))
 	dir := guildDir
 	if discord.IsThread(ch.Type) && parent != nil {
 		dir = filepath.Join(guildDir, "threads", export.GuildDirName(parent.Name))
@@ -68,34 +67,34 @@ func (a *app) channelTarget(g discord.Guild, ch discord.Channel, parent *discord
 }
 
 // exportOne runs one export and reports it.
-func (a *app) exportOne(ctx context.Context, runner *export.Runner, t export.Target, progressName string) (export.Result, error) {
+func (a *commandSet) exportOne(ctx context.Context, runner *export.Runner, t export.Target, progressName string) (export.Result, error) {
 	a.setupExportProgress(runner, map[string]string{t.Channel.ID: progressName})
 	res, err := runner.Run(ctx, t)
-	if a.env.StderrIsTerminal {
-		fmt.Fprint(a.stderr(), "\r\033[K")
+	if a.Env.StderrIsTerminal {
+		fmt.Fprint(a.Env.Stderr, "\r\033[K")
 	}
 	return res, err
 }
 
-func (a *app) printExportResult(g discord.Guild, ch discord.Channel, res export.Result) error {
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), toExportResultJSON(g, ch, res))
+func (a *commandSet) printExportResult(g discord.Guild, ch discord.Channel, res export.Result) error {
+	if a.Options.JSON {
+		return a.WriteJSON(toExportResultJSON(g, ch, res))
 	}
-	fmt.Fprintln(a.stdout(), a.exportLine(ch.Name, res))
+	fmt.Fprintln(a.Env.Stdout, a.exportLine(ch.Name, res))
 	return nil
 }
 
-func (a *app) exportLine(name string, res export.Result) string {
+func (a *commandSet) exportLine(name string, res export.Result) string {
 	switch res.Status {
 	case export.StatusUpToDate:
-		return fmt.Sprintf("#%s: up to date (%d messages)  %s", name, res.MessageCount, a.out.Dim(res.Path))
+		return fmt.Sprintf("#%s: up to date (%d messages)  %s", name, res.MessageCount, a.Style.Dim(res.Path))
 	case export.StatusFailed:
-		return fmt.Sprintf("#%s: %s", name, a.out.Red("failed"))
+		return fmt.Sprintf("#%s: %s", name, a.Style.Red("failed"))
 	}
-	return fmt.Sprintf("#%s: %d messages (%d new)  %s", name, res.MessageCount, res.NewMessages, a.out.Dim(res.Path))
+	return fmt.Sprintf("#%s: %d messages (%d new)  %s", name, res.MessageCount, res.NewMessages, a.Style.Dim(res.Path))
 }
 
-func (a *app) channelExport(cmd *cobra.Command, guildFlag, channelInput string, withThreads, full bool) error {
+func (a *commandSet) channelExport(cmd *cobra.Command, guildFlag, channelInput string, withThreads, full bool) error {
 	ctx := cmd.Context()
 	input, err := a.guildArg(guildFlag)
 	if err != nil {
@@ -130,25 +129,25 @@ func (a *app) channelExport(cmd *cobra.Command, guildFlag, channelInput string, 
 	}
 	res, err := a.exportOne(ctx, runner, a.channelTarget(g, ch, parent), ch.Name)
 	if err != nil {
-		return a.apiError(err)
+		return err
 	}
 	out := toExportResultJSON(g, ch, res)
 	wrote := res.Status == export.StatusExported
 
 	// With --threads, a channel's own threads are exported too.
 	if withThreads && !discord.IsThread(ch.Type) {
-		c, _, err := a.client()
+		c, _, err := a.Client()
 		if err != nil {
 			return err
 		}
 		threads, err := c.Threads(ctx, ch.ID)
 		if err != nil {
-			return a.apiError(err)
+			return err
 		}
 		for _, t := range threads {
 			tres, err := a.exportOne(ctx, runner, a.channelTarget(g, t, &ch), t.Name)
 			if err != nil {
-				return a.apiError(err)
+				return err
 			}
 			wrote = wrote || tres.Status == export.StatusExported
 			out.Threads = append(out.Threads, toExportResultJSON(g, t, tres))
@@ -157,20 +156,20 @@ func (a *app) channelExport(cmd *cobra.Command, guildFlag, channelInput string, 
 	if wrote {
 		a.updateIndex()
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), out)
+	if a.Options.JSON {
+		return a.WriteJSON(out)
 	}
-	fmt.Fprintln(a.stdout(), a.exportLine(ch.Name, res))
+	fmt.Fprintln(a.Env.Stdout, a.exportLine(ch.Name, res))
 	for _, t := range out.Threads {
-		fmt.Fprintln(a.stdout(), "  "+a.exportLine(t.Channel.Name, export.Result{Path: t.Path, Status: export.Status(t.Status), MessageCount: t.MessageCount, NewMessages: t.NewMessages}))
+		fmt.Fprintln(a.Env.Stdout, "  "+a.exportLine(t.Channel.Name, export.Result{Path: t.Path, Status: export.Status(t.Status), MessageCount: t.MessageCount, NewMessages: t.NewMessages}))
 	}
 	return nil
 }
 
 // dmTarget says where a DM's export goes: the dm directory beside the
 // guild directories, with the tool's own guild values.
-func (a *app) dmTarget(d discord.DMChannel) export.Target {
-	dir := filepath.Join(a.paths().ExportsDir(), export.DMDirName)
+func (a *commandSet) dmTarget(d discord.DMChannel) export.Target {
+	dir := filepath.Join(a.Paths().ExportsDir(), export.DMDirName)
 	return export.Target{
 		Guild:   export.Guild{ID: export.DMGuildID, Name: export.DMGuildName},
 		Channel: export.Channel{ID: d.ID, Name: d.DisplayName(), Type: d.Type},
@@ -179,7 +178,7 @@ func (a *app) dmTarget(d discord.DMChannel) export.Target {
 	}
 }
 
-func (a *app) dmExport(cmd *cobra.Command, input string, full bool) error {
+func (a *commandSet) dmExport(cmd *cobra.Command, input string, full bool) error {
 	ctx := cmd.Context()
 	d, err := a.resolveDM(ctx, input)
 	if err != nil {
@@ -191,7 +190,7 @@ func (a *app) dmExport(cmd *cobra.Command, input string, full bool) error {
 	}
 	res, err := a.exportOne(ctx, runner, a.dmTarget(d), d.DisplayName())
 	if err != nil {
-		return a.apiError(err)
+		return err
 	}
 	if res.Status == export.StatusExported {
 		a.updateIndex()

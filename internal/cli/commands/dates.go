@@ -1,9 +1,11 @@
-package cli
+package commands
 
 import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 )
 
 // parseDate accepts YYYY-MM-DD (local midnight) or an RFC 3339 timestamp.
@@ -20,7 +22,7 @@ func parseDate(flag, value string) (time.Time, error) {
 	if t, err := time.ParseInLocation("2006-01-02T15:04:05", value, time.Local); err == nil {
 		return t, nil
 	}
-	return time.Time{}, UsageError("--%s must be a date like 2026-01-31 or a timestamp like 2026-01-31T09:00:00Z, not %q", flag, value)
+	return time.Time{}, cliruntime.UsageError("--%s must be a date like 2026-01-31 or a timestamp like 2026-01-31T09:00:00Z, not %q", flag, value)
 }
 
 func plural(n int, word string) string {

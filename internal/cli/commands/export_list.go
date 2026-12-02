@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"fmt"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/export"
 	"github.com/poamslayer/discord-cli/internal/term"
 )
@@ -49,11 +50,11 @@ func toExportItemJSON(it export.Item) exportItemJSON {
 }
 
 // inventory lists the exports on disk, narrowed to one guild when given.
-func (a *app) inventory(guild string) ([]export.Item, error) {
+func (a *commandSet) inventory(guild string) ([]export.Item, error) {
 	all := a.allExports()
 	if len(all) == 0 {
-		return nil, Errorf(ExitNoExports, "no exports found in %s, %s, or %s",
-			a.paths().ExportsDir(), a.paths().NodeExportsDir(), a.paths().ChatExporterDir()).
+		return nil, cliruntime.Errorf(cliruntime.ExitNoExports, "no exports found in %s, %s, or %s",
+			a.Paths().ExportsDir(), a.Paths().NodeExportsDir(), a.Paths().ChatExporterDir()).
 			WithHint("Run 'discord guild export' or 'discord channel export <channel>' to create one.")
 	}
 	if guild == "" {
@@ -66,13 +67,13 @@ func (a *app) inventory(guild string) ([]export.Item, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, Errorf(ExitNoExports, "no exports found for guild %q", guild).
+		return nil, cliruntime.Errorf(cliruntime.ExitNoExports, "no exports found for guild %q", guild).
 			WithHint("Run 'discord export list' to see every export on disk, or 'discord guild export --guild %q'.", guild)
 	}
 	return out, nil
 }
 
-func (a *app) exportListCommand() *cobra.Command {
+func (a *commandSet) exportListCommand() *cobra.Command {
 	var guild string
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -89,12 +90,12 @@ export time where the meta knows it. Nothing on disk exits 5.`,
 			if err != nil {
 				return err
 			}
-			if a.flags.JSON {
+			if a.Options.JSON {
 				out := make([]exportItemJSON, 0, len(items))
 				for _, it := range items {
 					out = append(out, toExportItemJSON(it))
 				}
-				return term.WriteJSON(a.stdout(), out)
+				return a.WriteJSON(out)
 			}
 			rows := make([][]string, 0, len(items))
 			for _, it := range items {
@@ -104,7 +105,7 @@ export time where the meta knows it. Nothing on disk exits 5.`,
 					string(it.Dialect), it.Location, shortDate(&it.LastExport), a.shortPath(it.Path),
 				})
 			}
-			a.writeTable([]term.Column{
+			a.WriteTable([]term.Column{
 				{Header: "GUILD"}, {Header: "CHANNEL"}, {Header: "MESSAGES", Right: true},
 				{Header: "FROM"}, {Header: "TO"}, {Header: "DIALECT"}, {Header: "LOCATION"}, {Header: "LAST EXPORT"}, {Header: "PATH"},
 			}, rows)
@@ -130,8 +131,8 @@ func shortDate(s *string) string {
 }
 
 // shortPath replaces the home directory with ~ for display.
-func (a *app) shortPath(p string) string {
-	home := a.paths().Home
+func (a *commandSet) shortPath(p string) string {
+	home := a.Paths().Home
 	if home != "" && strings.HasPrefix(p, home) {
 		return "~" + strings.TrimPrefix(p, home)
 	}
@@ -150,13 +151,13 @@ type exportStatusJSON struct {
 	NewestAt     *string   `json:"newest_message_at"`
 }
 
-func (a *app) exportStatusLine(s exportStatusJSON) string {
+func (a *commandSet) exportStatusLine(s exportStatusJSON) string {
 	if !s.Exported {
-		return fmt.Sprintf("  #%s  %s", s.Channel.Name, a.out.Dim("no export"))
+		return fmt.Sprintf("  #%s  %s", s.Channel.Name, a.Style.Dim("no export"))
 	}
 	when := shortDate(s.LastExport)
 	if when == "-" {
 		when = shortDate(s.NewestAt)
 	}
-	return fmt.Sprintf("  #%s  %s, last export %s  %s", s.Channel.Name, plural(s.MessageCount, "message"), when, a.out.Dim("("+s.Location+", "+s.Dialect+")"))
+	return fmt.Sprintf("  #%s  %s, last export %s  %s", s.Channel.Name, plural(s.MessageCount, "message"), when, a.Style.Dim("("+s.Location+", "+s.Dialect+")"))
 }

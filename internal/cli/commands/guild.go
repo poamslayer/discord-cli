@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"fmt"
@@ -23,7 +23,7 @@ func toGuildJSON(g discord.Guild) guildJSON {
 	return guildJSON{ID: g.ID, Name: g.Name, MemberCount: g.ApproximateMemberCount, OnlineCount: g.ApproximatePresenceCount, Owner: g.Owner}
 }
 
-func (a *app) guildCommands() []*cobra.Command {
+func (a *commandSet) guildCommands() []*cobra.Command {
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List every guild the account belongs to",
@@ -33,18 +33,18 @@ func (a *app) guildCommands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.flags.JSON {
+			if a.Options.JSON {
 				out := make([]guildJSON, len(gs))
 				for i, g := range gs {
 					out[i] = toGuildJSON(g)
 				}
-				return term.WriteJSON(a.stdout(), out)
+				return a.WriteJSON(out)
 			}
 			rows := make([][]string, len(gs))
 			for i, g := range gs {
 				rows[i] = []string{g.Name, g.ID, strconv.Itoa(g.ApproximateMemberCount), strconv.Itoa(g.ApproximatePresenceCount)}
 			}
-			a.writeTable([]term.Column{{Header: "NAME"}, {Header: "ID"}, {Header: "MEMBERS", Right: true}, {Header: "ONLINE", Right: true}}, rows)
+			a.WriteTable([]term.Column{{Header: "NAME"}, {Header: "ID"}, {Header: "MEMBERS", Right: true}, {Header: "ONLINE", Right: true}}, rows)
 			return nil
 		},
 	}
@@ -94,7 +94,7 @@ type guildShowJSON struct {
 	Exports       []exportStatusJSON `json:"exports"`
 }
 
-func (a *app) guildShow(cmd *cobra.Command, guildFlag string) error {
+func (a *commandSet) guildShow(cmd *cobra.Command, guildFlag string) error {
 	ctx := cmd.Context()
 	input, err := a.guildArg(guildFlag)
 	if err != nil {
@@ -147,11 +147,11 @@ func (a *app) guildShow(cmd *cobra.Command, guildFlag string) error {
 			out.Exports = append(out.Exports, st)
 		}
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), out)
+	if a.Options.JSON {
+		return a.WriteJSON(out)
 	}
-	w := a.stdout()
-	fmt.Fprintf(w, "%s  %s\n", a.out.Bold(g.Name), a.out.Dim(g.ID))
+	w := a.Env.Stdout
+	fmt.Fprintf(w, "%s  %s\n", a.Style.Bold(g.Name), a.Style.Dim(g.ID))
 	fmt.Fprintf(w, "Members:   %d (%d online)\n", g.ApproximateMemberCount, g.ApproximatePresenceCount)
 	fmt.Fprintf(w, "Channels:  %d text, announcement, and forum; %d voice; %d categories\n", out.ChannelCount, out.VoiceCount, out.CategoryCount)
 	exported := 0
@@ -160,7 +160,7 @@ func (a *app) guildShow(cmd *cobra.Command, guildFlag string) error {
 			exported++
 		}
 	}
-	fmt.Fprintf(w, "\n%s %d of %d channels\n", a.out.Bold("Exports:"), exported, len(out.Exports))
+	fmt.Fprintf(w, "\n%s %d of %d channels\n", a.Style.Bold("Exports:"), exported, len(out.Exports))
 	for _, st := range out.Exports {
 		fmt.Fprintln(w, a.exportStatusLine(st))
 	}

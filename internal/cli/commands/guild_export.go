@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"context"
@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/discord"
 	"github.com/poamslayer/discord-cli/internal/export"
-	"github.com/poamslayer/discord-cli/internal/term"
 )
 
 // exportSummaryJSON is the JSON for a guild (or DM directory) export run.
@@ -30,10 +30,10 @@ type exportJob struct {
 	parent  *discord.Channel
 }
 
-func (a *app) guildExport(cmd *cobra.Command, guildFlag string, withThreads, full bool, concurrency int) error {
+func (a *commandSet) guildExport(cmd *cobra.Command, guildFlag string, withThreads, full bool, concurrency int) error {
 	ctx := cmd.Context()
 	if concurrency < 1 {
-		return UsageError("--concurrency must be at least 1")
+		return cliruntime.UsageError("--concurrency must be at least 1")
 	}
 	input, err := a.guildArg(guildFlag)
 	if err != nil {
@@ -69,8 +69,8 @@ func (a *app) guildExport(cmd *cobra.Command, guildFlag string, withThreads, ful
 	if err != nil {
 		return err
 	}
-	if a.env.StderrIsTerminal {
-		a.notice("Exporting %d channels from %s, %d at a time", len(jobs), g.Name, concurrency)
+	if a.Env.StderrIsTerminal {
+		a.Notice("Exporting %d channels from %s, %d at a time", len(jobs), g.Name, concurrency)
 	}
 	names := map[string]string{}
 	for _, j := range jobs {
@@ -107,12 +107,12 @@ func (a *app) guildExport(cmd *cobra.Command, guildFlag string, withThreads, ful
 			}
 			if err != nil {
 				r.Status = string(export.StatusFailed)
-				r.Error = a.apiError(err).Error()
+				r.Error = cliruntime.MapAPIError(err).Error()
 				if !errors.Is(err, context.Canceled) {
-					a.notice("#%s: %s", job.channel.Name, firstLine(r.Error))
+					a.Notice("#%s: %s", job.channel.Name, firstLine(r.Error))
 				}
-			} else if a.env.StderrIsTerminal {
-				fmt.Fprintf(a.stderr(), "\r\033[K  #%s: %s\n", job.channel.Name, r.Status)
+			} else if a.Env.StderrIsTerminal {
+				fmt.Fprintf(a.Env.Stderr, "\r\033[K  #%s: %s\n", job.channel.Name, r.Status)
 			}
 			results[i] = r
 		}(i, job)
@@ -141,20 +141,20 @@ func (a *app) guildExport(cmd *cobra.Command, guildFlag string, withThreads, ful
 		summary.TotalMessages += r.MessageCount
 		summary.NewMessages += r.NewMessages
 	}
-	if a.flags.JSON {
-		if err := term.WriteJSON(a.stdout(), summary); err != nil {
+	if a.Options.JSON {
+		if err := a.WriteJSON(summary); err != nil {
 			return err
 		}
 	} else {
-		w := a.stdout()
+		w := a.Env.Stdout
 		for _, r := range results {
 			fmt.Fprintln(w, a.exportLine(r.Channel.Name, export.Result{Path: r.Path, Status: export.Status(r.Status), MessageCount: r.MessageCount, NewMessages: r.NewMessages}))
 		}
 		fmt.Fprintf(w, "\n%s: %d exported, %d up to date, %d failed; %d messages on disk (%d new)\n",
-			a.out.Bold(g.Name), summary.Exported, summary.UpToDate, summary.Failed, summary.TotalMessages, summary.NewMessages)
+			a.Style.Bold(g.Name), summary.Exported, summary.UpToDate, summary.Failed, summary.TotalMessages, summary.NewMessages)
 	}
 	if summary.Failed > 0 {
-		return Errorf(ExitUnexpected, "%d of %d exports failed; run again to retry them", summary.Failed, len(results))
+		return cliruntime.Errorf(cliruntime.ExitUnexpected, "%d of %d exports failed; run again to retry them", summary.Failed, len(results))
 	}
 	return nil
 }
@@ -170,8 +170,8 @@ func firstLine(s string) string {
 
 // setupExportProgress makes the runner report page progress on a terminal.
 // names maps channel ids to names; a single export passes just its own.
-func (a *app) setupExportProgress(runner *export.Runner, names map[string]string) {
-	if !a.env.StderrIsTerminal {
+func (a *commandSet) setupExportProgress(runner *export.Runner, names map[string]string) {
+	if !a.Env.StderrIsTerminal {
 		return
 	}
 	var mu sync.Mutex
@@ -182,6 +182,6 @@ func (a *app) setupExportProgress(runner *export.Runner, names map[string]string
 		if name == "" {
 			name = channelID
 		}
-		fmt.Fprintf(a.stderr(), "\r  #%s: %d messages fetched...", name, fetched)
+		fmt.Fprintf(a.Env.Stderr, "\r  #%s: %d messages fetched...", name, fetched)
 	}
 }

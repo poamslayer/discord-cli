@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"encoding/json"
@@ -243,15 +243,15 @@ var htmlTag = regexp.MustCompile(`<[^>]+>`)
 
 // messageWriter renders messages for a terminal.
 type messageWriter struct {
-	a        *app
+	a        *commandSet
 	w        io.Writer
 	loc      *time.Location
 	channels map[string]string // channel id -> name, for search results
 	mark     string            // message id to point at with a leading >
 }
 
-func (a *app) messageWriter() *messageWriter {
-	return &messageWriter{a: a, w: a.stdout(), loc: time.Local}
+func (a *commandSet) messageWriter() *messageWriter {
+	return &messageWriter{a: a, w: a.Env.Stdout, loc: time.Local}
 }
 
 func (mw *messageWriter) timestamp(m discord.Message) string {
@@ -265,7 +265,7 @@ func (mw *messageWriter) timestamp(m discord.Message) string {
 // write renders one message: timestamp and author, content, then
 // attachments, embeds, and reactions.
 func (mw *messageWriter) write(m discord.Message) {
-	s := mw.a.out
+	s := mw.a.Style
 	head := s.Dim(mw.timestamp(m)) + "  " + s.Bold(m.Author.DisplayName())
 	if mw.mark != "" && m.ID == mw.mark {
 		head = "> " + head
