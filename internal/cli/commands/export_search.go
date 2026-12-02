@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"fmt"
@@ -7,10 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/export"
 	"github.com/poamslayer/discord-cli/internal/resolve"
 	"github.com/poamslayer/discord-cli/internal/search"
-	"github.com/poamslayer/discord-cli/internal/term"
 )
 
 type searchResultJSON struct {
@@ -42,7 +42,7 @@ func toSearchResultJSON(r search.Result) searchResultJSON {
 	}
 }
 
-func (a *app) exportSearchCommand() *cobra.Command {
+func (a *commandSet) exportSearchCommand() *cobra.Command {
 	var (
 		guild, query, author, after, before string
 		all                                 bool
@@ -77,20 +77,20 @@ required. Results are newest first across every export and dialect.`,
 }
 
 // exportSearchScope picks the exports to search.
-func (a *app) exportSearchScope(guild string, all bool) ([]export.Item, error) {
+func (a *commandSet) exportSearchScope(guild string, all bool) ([]export.Item, error) {
 	switch {
 	case guild == "" && !all:
-		return nil, UsageError("say where to search: --guild <name> for one guild, or --all for every export").
+		return nil, cliruntime.UsageError("say where to search: --guild <name> for one guild, or --all for every export").
 			WithHint("Run 'discord export list' to see the guilds on disk.")
 	case guild != "" && all:
-		return nil, UsageError("--guild and --all cannot be combined")
+		return nil, cliruntime.UsageError("--guild and --all cannot be combined")
 	}
 	return a.inventory(guild)
 }
 
-func (a *app) exportSearch(cmd *cobra.Command, query, guild string, all bool, author, afterFlag, beforeFlag string, limit int) error {
+func (a *commandSet) exportSearch(cmd *cobra.Command, query, guild string, all bool, author, afterFlag, beforeFlag string, limit int) error {
 	if limit <= 0 {
-		return UsageError("--limit must be at least 1")
+		return cliruntime.UsageError("--limit must be at least 1")
 	}
 	after, err := parseDate("after", afterFlag)
 	if err != nil {
@@ -115,14 +115,14 @@ func (a *app) exportSearch(cmd *cobra.Command, query, guild string, all bool, au
 		shown = shown[:limit]
 	}
 	a.noticeExportSearchSource(items)
-	if a.flags.JSON {
+	if a.Options.JSON {
 		out := exportSearchJSON{Source: "export", TotalMatches: len(results), Shown: len(shown), Results: make([]searchResultJSON, 0, len(shown))}
 		for _, r := range shown {
 			out.Results = append(out.Results, toSearchResultJSON(r))
 		}
-		return term.WriteJSON(a.stdout(), out)
+		return a.WriteJSON(out)
 	}
-	if a.flags.Compact {
+	if a.Options.Compact {
 		rows := make([]compactRow, len(shown))
 		for i, r := range shown {
 			rows[i] = compactRow{GuildSlug: resolve.Key(r.GuildName), ChannelSlug: resolve.Key(r.ChannelName), ID: r.MessageID, Timestamp: r.Timestamp, Author: r.Author, Content: r.Content}
@@ -131,12 +131,12 @@ func (a *app) exportSearch(cmd *cobra.Command, query, guild string, all bool, au
 		a.agentHint(len(shown), len(results), "discord message read <id> --context 5")
 		return nil
 	}
-	w := a.stdout()
+	w := a.Env.Stdout
 	if len(results) == 0 {
 		fmt.Fprintf(w, "No matches for %q in %s.\n", query, plural(len(items), "export"))
 		return nil
 	}
-	fmt.Fprintf(w, "%s\n\n", a.out.Dim(fmt.Sprintf("%s across %s (showing %d, newest first)", plural(len(results), "match"), plural(len(items), "export"), len(shown))))
+	fmt.Fprintf(w, "%s\n\n", a.Style.Dim(fmt.Sprintf("%s across %s (showing %d, newest first)", plural(len(results), "match"), plural(len(items), "export"), len(shown))))
 	for i, r := range shown {
 		if i > 0 {
 			fmt.Fprintln(w)
@@ -144,7 +144,7 @@ func (a *app) exportSearch(cmd *cobra.Command, query, guild string, all bool, au
 		a.writeSearchResult(r)
 	}
 	if rest := len(results) - len(shown); rest > 0 {
-		fmt.Fprintf(w, "\n%s\n", a.out.Dim(fmt.Sprintf("... and %d more; raise --limit to see them", rest)))
+		fmt.Fprintf(w, "\n%s\n", a.Style.Dim(fmt.Sprintf("... and %d more; raise --limit to see them", rest)))
 	}
 	return nil
 }
@@ -153,12 +153,12 @@ func (a *app) exportSearch(cmd *cobra.Command, query, guild string, all bool, au
 // stale they might be. The date comes from newestExportDate, which only
 // native exports can supply; when none of the searched exports can, the
 // note says so without a date rather than rendering shortDate's "-".
-func (a *app) noticeExportSearchSource(items []export.Item) {
+func (a *commandSet) noticeExportSearchSource(items []export.Item) {
 	if date := newestExportDate(items); date != nil {
-		a.notice("Searched %s on disk, the newest covering messages up to %s. Anything newer is not on disk; 'discord guild search' asks Discord instead.", plural(len(items), "export"), shortDate(date))
+		a.Notice("Searched %s on disk, the newest covering messages up to %s. Anything newer is not on disk; 'discord guild search' asks Discord instead.", plural(len(items), "export"), shortDate(date))
 		return
 	}
-	a.notice("Searched %s on disk. Anything newer may not be on disk; 'discord guild search' asks Discord instead.", plural(len(items), "export"))
+	a.Notice("Searched %s on disk. Anything newer may not be on disk; 'discord guild search' asks Discord instead.", plural(len(items), "export"))
 }
 
 // newestExportDate is the newest message date any of the searched exports
@@ -186,9 +186,9 @@ func newestExportDate(items []export.Item) *string {
 	return best
 }
 
-func (a *app) writeSearchResult(r search.Result) {
-	s := a.out
-	w := a.stdout()
+func (a *commandSet) writeSearchResult(r search.Result) {
+	s := a.Style
+	w := a.Env.Stdout
 	when := r.Timestamp
 	if t := r.Time(); !t.IsZero() {
 		when = t.Local().Format("2006-01-02 15:04")

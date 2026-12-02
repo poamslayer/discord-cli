@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"fmt"
@@ -18,9 +18,9 @@ import (
 )
 
 // allExports lists every export on disk once per run.
-func (a *app) allExports() []export.Item {
+func (a *commandSet) allExports() []export.Item {
 	if a.exportsOnDisk == nil {
-		a.exportsOnDisk = export.Inventory(a.paths().ReadLocations())
+		a.exportsOnDisk = export.Inventory(a.Paths().ReadLocations())
 		if a.exportsOnDisk == nil {
 			a.exportsOnDisk = []export.Item{}
 		}
@@ -30,30 +30,30 @@ func (a *app) allExports() []export.Item {
 
 // updateIndex re-indexes changed exports after an export run. Failures are
 // reported, never fatal: the JSON on disk is the truth.
-func (a *app) updateIndex() {
+func (a *commandSet) updateIndex() {
 	a.exportsOnDisk = nil
 	items := a.allExports()
-	ix, err := search.Open(a.paths().IndexFile())
+	ix, err := search.Open(a.Paths().IndexFile())
 	if err != nil {
-		a.notice("Search index not updated: %v", err)
+		a.Notice("Search index not updated: %v", err)
 		return
 	}
 	defer ix.Close()
 	if _, unreadable, err := ix.Update(items, nil); err != nil {
-		a.notice("Search index not updated: %v (run 'discord cache rebuild')", err)
+		a.Notice("Search index not updated: %v (run 'discord cache rebuild')", err)
 	} else {
 		a.reportUnreadable(unreadable)
 	}
 }
 
 // reportUnreadable tells the person which exports the index had to skip.
-func (a *app) reportUnreadable(list []search.Unreadable) {
+func (a *commandSet) reportUnreadable(list []search.Unreadable) {
 	if len(list) == 0 {
 		return
 	}
-	a.notice("Skipped %s the index cannot parse (searches skip them too):", plural(len(list), "unreadable export"))
+	a.Notice("Skipped %s the index cannot parse (searches skip them too):", plural(len(list), "unreadable export"))
 	for _, u := range list {
-		a.notice("  %s: %s", a.shortPath(u.Path), strings.TrimPrefix(u.Err, u.Path+": "))
+		a.Notice("  %s: %s", a.shortPath(u.Path), strings.TrimPrefix(u.Err, u.Path+": "))
 	}
 }
 
@@ -61,26 +61,26 @@ func (a *app) reportUnreadable(list []search.Unreadable) {
 // its current size and modification time. It returns nil, after one line on
 // stderr saying why, when the work has to read the exports instead. The
 // caller closes what it gets.
-func (a *app) localIndex() *search.Index {
-	indexPath := a.paths().IndexFile()
+func (a *commandSet) localIndex() *search.Index {
+	indexPath := a.Paths().IndexFile()
 	if !search.Exists(indexPath) {
-		a.notice("No search index yet; scanning exports instead. Run 'discord cache rebuild' to make searches fast.")
+		a.Notice("No search index yet; scanning exports instead. Run 'discord cache rebuild' to make searches fast.")
 		return nil
 	}
 	ix, err := search.Open(indexPath)
 	if err != nil {
-		a.notice("Search index unreadable (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
+		a.Notice("Search index unreadable (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
 		return nil
 	}
 	stale, err := ix.Stale(a.allExports())
 	if err != nil {
 		ix.Close()
-		a.notice("Search index unreadable (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
+		a.Notice("Search index unreadable (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
 		return nil
 	}
 	if stale > 0 {
 		ix.Close()
-		a.notice("Search index is out of date for %s; scanning exports instead. Run 'discord cache rebuild' to make searches fast.", plural(stale, "file"))
+		a.Notice("Search index is out of date for %s; scanning exports instead. Run 'discord cache rebuild' to make searches fast.", plural(stale, "file"))
 		return nil
 	}
 	return ix
@@ -88,7 +88,7 @@ func (a *app) localIndex() *search.Index {
 
 // runLocalSearch uses the index when every export on disk is indexed at
 // its current size and modification time, and scans otherwise.
-func (a *app) runLocalSearch(cmd *cobra.Command, items []export.Item, q search.Query) ([]search.Result, error) {
+func (a *commandSet) runLocalSearch(cmd *cobra.Command, items []export.Item, q search.Query) ([]search.Result, error) {
 	if ix := a.localIndex(); ix != nil {
 		defer ix.Close()
 		paths := make([]string, len(items))
@@ -99,7 +99,7 @@ func (a *app) runLocalSearch(cmd *cobra.Command, items []export.Item, q search.Q
 		if err == nil {
 			return res, nil
 		}
-		a.notice("Search index failed (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
+		a.Notice("Search index failed (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
 	}
 	return search.Scan(items, q)
 }
@@ -128,7 +128,7 @@ type cacheStatusJSON struct {
 	Lookup []lookupStatusJSON `json:"lookup"`
 }
 
-func (a *app) cacheCommands() []*cobra.Command {
+func (a *commandSet) cacheCommands() []*cobra.Command {
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Show what is cached and indexed, and how old it is",
@@ -159,8 +159,8 @@ next 'discord cache rebuild' or export.`,
 	return []*cobra.Command{status, rebuild, clear}
 }
 
-func (a *app) cacheStatus() error {
-	p := a.paths()
+func (a *commandSet) cacheStatus() error {
+	p := a.Paths()
 	st := cacheStatusJSON{Index: indexStatusJSON{Path: p.IndexFile()}, Lookup: []lookupStatusJSON{}}
 	items := a.allExports()
 	st.Index.FilesOnDisk = len(items)
@@ -206,16 +206,16 @@ func (a *app) cacheStatus() error {
 		st.Lookup = append(st.Lookup, lookupStatusJSON{
 			Name:      name,
 			Age:       age.Round(time.Second).String(),
-			FetchedAt: a.env.Now().Add(-age).UTC().Format(time.RFC3339),
+			FetchedAt: a.Env.Now().Add(-age).UTC().Format(time.RFC3339),
 			Fresh:     age < store.LookupTTL,
 		})
 	}
 	sort.Slice(st.Lookup, func(i, j int) bool { return st.Lookup[i].Name < st.Lookup[j].Name })
 
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), st)
+	if a.Options.JSON {
+		return a.WriteJSON(st)
 	}
-	if a.flags.TSV {
+	if a.Options.TSV {
 		// The lookup cache is the one part of this status already a table of
 		// several rows; the index summary is a single record, better read as
 		// JSON. See cols for the fields.
@@ -224,45 +224,45 @@ func (a *app) cacheStatus() error {
 		for i, l := range st.Lookup {
 			rows[i] = []string{l.Name, l.Age, l.FetchedAt, strconv.FormatBool(l.Fresh)}
 		}
-		term.TSV(a.stdout(), cols, rows, a.flags.NoHeader)
+		term.TSV(a.Env.Stdout, cols, rows, a.Options.NoHeader)
 		return nil
 	}
-	w := a.stdout()
-	fmt.Fprintln(w, a.out.Bold("Search index"))
+	w := a.Env.Stdout
+	fmt.Fprintln(w, a.Style.Bold("Search index"))
 	if !st.Index.Present {
 		fmt.Fprintf(w, "  no index yet; %s on disk. Run 'discord cache rebuild' or any export to build it.\n", plural(st.Index.FilesOnDisk, "export"))
 	} else {
-		fmt.Fprintf(w, "  %s  %s\n", a.shortPath(st.Index.Path), a.out.Dim(humanBytes(st.Index.SizeBytes)))
+		fmt.Fprintf(w, "  %s  %s\n", a.shortPath(st.Index.Path), a.Style.Dim(humanBytes(st.Index.SizeBytes)))
 		fmt.Fprintf(w, "  %s in %d of %s on disk", plural(st.Index.MessageCount, "message"), st.Index.FilesIndexed, plural(st.Index.FilesOnDisk, "export"))
 		if st.Index.FilesStale > 0 {
-			fmt.Fprintf(w, "; %s %s", a.out.Yellow(plural(st.Index.FilesStale, "file")), a.out.Yellow("out of date (searches will scan)"))
+			fmt.Fprintf(w, "; %s %s", a.Style.Yellow(plural(st.Index.FilesStale, "file")), a.Style.Yellow("out of date (searches will scan)"))
 		} else {
-			fmt.Fprintf(w, "; %s", a.out.Green("up to date"))
+			fmt.Fprintf(w, "; %s", a.Style.Green("up to date"))
 		}
 		fmt.Fprintln(w)
 		if st.Index.FilesUnreadable > 0 {
-			fmt.Fprintf(w, "  %s skipped, cannot be parsed (probably cut off by an interrupted export):\n", a.out.Yellow(fmt.Sprintf("%d unreadable", st.Index.FilesUnreadable)))
+			fmt.Fprintf(w, "  %s skipped, cannot be parsed (probably cut off by an interrupted export):\n", a.Style.Yellow(fmt.Sprintf("%d unreadable", st.Index.FilesUnreadable)))
 			for _, p := range st.Index.Unreadable {
 				fmt.Fprintf(w, "    %s\n", a.shortPath(p))
 			}
 		}
 	}
-	fmt.Fprintln(w, a.out.Bold("Lookup cache"))
+	fmt.Fprintln(w, a.Style.Bold("Lookup cache"))
 	if len(st.Lookup) == 0 {
 		fmt.Fprintln(w, "  empty (guilds, channels, and DMs are cached for 24 hours after first use)")
 	}
 	for _, l := range st.Lookup {
-		state := a.out.Green("fresh")
+		state := a.Style.Green("fresh")
 		if !l.Fresh {
-			state = a.out.Yellow("stale")
+			state = a.Style.Yellow("stale")
 		}
 		fmt.Fprintf(w, "  %-24s %s old  %s\n", l.Name, l.Age, state)
 	}
 	return nil
 }
 
-func (a *app) cacheRebuild() error {
-	p := a.paths()
+func (a *commandSet) cacheRebuild() error {
+	p := a.Paths()
 	if err := search.Remove(p.IndexFile()); err != nil {
 		return err
 	}
@@ -274,12 +274,12 @@ func (a *app) cacheRebuild() error {
 	}
 	defer ix.Close()
 	var progress func(string)
-	if a.env.StderrIsTerminal {
-		progress = func(path string) { fmt.Fprintf(a.stderr(), "\r\033[K  indexing %s", a.shortPath(path)) }
+	if a.Env.StderrIsTerminal {
+		progress = func(path string) { fmt.Fprintf(a.Env.Stderr, "\r\033[K  indexing %s", a.shortPath(path)) }
 	}
 	n, unreadable, err := ix.Update(items, progress)
-	if a.env.StderrIsTerminal {
-		fmt.Fprint(a.stderr(), "\r\033[K")
+	if a.Env.StderrIsTerminal {
+		fmt.Fprint(a.Env.Stderr, "\r\033[K")
 	}
 	if err != nil {
 		return fmt.Errorf("rebuilding index: %w", err)
@@ -289,29 +289,29 @@ func (a *app) cacheRebuild() error {
 	if err != nil {
 		return err
 	}
-	if a.flags.JSON {
+	if a.Options.JSON {
 		skipped := make([]string, 0, len(unreadable))
 		for _, u := range unreadable {
 			skipped = append(skipped, u.Path)
 		}
-		return term.WriteJSON(a.stdout(), map[string]any{"files_indexed": n, "message_count": msgs, "files_unreadable": len(unreadable), "unreadable": skipped, "path": p.IndexFile()})
+		return a.WriteJSON(map[string]any{"files_indexed": n, "message_count": msgs, "files_unreadable": len(unreadable), "unreadable": skipped, "path": p.IndexFile()})
 	}
-	fmt.Fprintf(a.stdout(), "Indexed %s, %s, into %s\n", plural(n, "file"), plural(msgs, "message"), a.shortPath(p.IndexFile()))
+	fmt.Fprintf(a.Env.Stdout, "Indexed %s, %s, into %s\n", plural(n, "file"), plural(msgs, "message"), a.shortPath(p.IndexFile()))
 	return nil
 }
 
-func (a *app) cacheClear() error {
-	p := a.paths()
+func (a *commandSet) cacheClear() error {
+	p := a.Paths()
 	if err := search.Remove(p.IndexFile()); err != nil {
 		return err
 	}
 	if err := a.lookupCache().Clear(); err != nil {
 		return err
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), map[string]any{"cleared": true, "index": p.IndexFile(), "lookup_cache": p.LookupCacheDir()})
+	if a.Options.JSON {
+		return a.WriteJSON(map[string]any{"cleared": true, "index": p.IndexFile(), "lookup_cache": p.LookupCacheDir()})
 	}
-	a.notice("Removed the search index and lookup cache under %s. Exports, configuration, and the token were not touched.", a.shortPath(filepath.Dir(p.IndexFile())))
+	a.Notice("Removed the search index and lookup cache under %s. Exports, configuration, and the token were not touched.", a.shortPath(filepath.Dir(p.IndexFile())))
 	return nil
 }
 

@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/discord"
 	"github.com/poamslayer/discord-cli/internal/resolve"
 	"github.com/poamslayer/discord-cli/internal/term"
@@ -107,8 +108,8 @@ func groupChannels(chs []discord.Channel) []channelGroup {
 }
 
 // threadsByParent fetches threads for every message channel.
-func (a *app) threadsByParent(ctx context.Context, chs []discord.Channel) (map[string][]discord.Channel, error) {
-	c, _, err := a.client()
+func (a *commandSet) threadsByParent(ctx context.Context, chs []discord.Channel) (map[string][]discord.Channel, error) {
+	c, _, err := a.Client()
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +120,7 @@ func (a *app) threadsByParent(ctx context.Context, chs []discord.Channel) (map[s
 		}
 		ts, err := c.Threads(ctx, ch.ID)
 		if err != nil {
-			return nil, a.apiError(err)
+			return nil, err
 		}
 		if len(ts) > 0 {
 			out[ch.ID] = ts
@@ -128,7 +129,7 @@ func (a *app) threadsByParent(ctx context.Context, chs []discord.Channel) (map[s
 	return out, nil
 }
 
-func (a *app) channelCommands() []*cobra.Command {
+func (a *commandSet) channelCommands() []*cobra.Command {
 	var listGuild string
 	var listThreads bool
 	list := &cobra.Command{
@@ -192,10 +193,10 @@ leaves a half-written file.`,
 	return []*cobra.Command{list, read, exp}
 }
 
-func (a *app) channelRead(cmd *cobra.Command, guildFlag, channelInput string, withThreads bool, limit int) error {
+func (a *commandSet) channelRead(cmd *cobra.Command, guildFlag, channelInput string, withThreads bool, limit int) error {
 	ctx := cmd.Context()
 	if limit <= 0 {
-		return UsageError("--limit must be at least 1")
+		return cliruntime.UsageError("--limit must be at least 1")
 	}
 	input, err := a.guildArg(guildFlag)
 	if err != nil {
@@ -209,22 +210,22 @@ func (a *app) channelRead(cmd *cobra.Command, guildFlag, channelInput string, wi
 	if err != nil {
 		return err
 	}
-	c, _, err := a.client()
+	c, _, err := a.Client()
 	if err != nil {
 		return err
 	}
 	ms, err := c.Recent(ctx, ch.ID, limit)
 	if err != nil {
-		return a.apiError(err)
+		return err
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), messagesJSON{
+	if a.Options.JSON {
+		return a.WriteJSON(messagesJSON{
 			Guild:    namedJSON{ID: g.ID, Name: g.Name},
 			Channel:  namedJSON{ID: ch.ID, Name: ch.Name, Type: intPtr(ch.Type)},
 			Messages: compactMessages(ms),
 		})
 	}
-	if a.flags.Compact {
+	if a.Options.Compact {
 		gslug, cslug := resolve.Key(g.Name), resolve.Key(ch.Name)
 		rows := make([]compactRow, len(ms))
 		for i, m := range ms {
@@ -234,14 +235,14 @@ func (a *app) channelRead(cmd *cobra.Command, guildFlag, channelInput string, wi
 		return nil
 	}
 	if len(ms) == 0 {
-		fmt.Fprintf(a.stdout(), "No messages in #%s.\n", ch.Name)
+		fmt.Fprintf(a.Env.Stdout, "No messages in #%s.\n", ch.Name)
 		return nil
 	}
 	a.messageWriter().writeAll(ms)
 	return nil
 }
 
-func (a *app) channelList(cmd *cobra.Command, guildFlag string, withThreads bool) error {
+func (a *commandSet) channelList(cmd *cobra.Command, guildFlag string, withThreads bool) error {
 	ctx := cmd.Context()
 	input, err := a.guildArg(guildFlag)
 	if err != nil {
@@ -262,7 +263,7 @@ func (a *app) channelList(cmd *cobra.Command, guildFlag string, withThreads bool
 			return err
 		}
 	}
-	if a.flags.JSON {
+	if a.Options.JSON {
 		var out []channelJSON
 		for _, grp := range groups {
 			for _, ch := range grp.Channels {
@@ -280,9 +281,9 @@ func (a *app) channelList(cmd *cobra.Command, guildFlag string, withThreads bool
 		if out == nil {
 			out = []channelJSON{}
 		}
-		return term.WriteJSON(a.stdout(), out)
+		return a.WriteJSON(out)
 	}
-	if a.flags.TSV {
+	if a.Options.TSV {
 		cols := []term.Column{{Header: "CATEGORY"}, {Header: "CHANNEL"}, {Header: "TYPE"}, {Header: "ID"}, {Header: "PARENT"}}
 		var rows [][]string
 		for _, grp := range groups {
@@ -297,21 +298,21 @@ func (a *app) channelList(cmd *cobra.Command, guildFlag string, withThreads bool
 				}
 			}
 		}
-		term.TSV(a.stdout(), cols, rows, a.flags.NoHeader)
+		term.TSV(a.Env.Stdout, cols, rows, a.Options.NoHeader)
 		return nil
 	}
-	w := a.stdout()
+	w := a.Env.Stdout
 	for i, grp := range groups {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
 		if grp.Category == nil {
-			fmt.Fprintln(w, a.out.Bold("(no category)"))
+			fmt.Fprintln(w, a.Style.Bold("(no category)"))
 		} else {
-			fmt.Fprintln(w, a.out.Bold(grp.Category.Name))
+			fmt.Fprintln(w, a.Style.Bold(grp.Category.Name))
 		}
 		for _, ch := range grp.Channels {
-			fmt.Fprintf(w, "  #%s  %s  %s\n", ch.Name, a.out.Dim(typeLabel(ch.Type)), a.out.Dim(ch.ID))
+			fmt.Fprintf(w, "  #%s  %s  %s\n", ch.Name, a.Style.Dim(typeLabel(ch.Type)), a.Style.Dim(ch.ID))
 			for _, t := range threads[ch.ID] {
 				state := ""
 				if t.ThreadMetadata != nil && t.ThreadMetadata.Archived {
@@ -319,7 +320,7 @@ func (a *app) channelList(cmd *cobra.Command, guildFlag string, withThreads bool
 				} else {
 					state = "active"
 				}
-				fmt.Fprintf(w, "    └ %s  %s  %s\n", t.Name, a.out.Dim(state), a.out.Dim(t.ID))
+				fmt.Fprintf(w, "    └ %s  %s  %s\n", t.Name, a.Style.Dim(state), a.Style.Dim(t.ID))
 			}
 		}
 	}
@@ -328,7 +329,7 @@ func (a *app) channelList(cmd *cobra.Command, guildFlag string, withThreads bool
 
 // resolveChannel turns a name or id into one of the guild's message channels,
 // or one of their threads when withThreads is set.
-func (a *app) resolveChannel(ctx context.Context, guildID, input string, withThreads bool) (discord.Channel, error) {
+func (a *commandSet) resolveChannel(ctx context.Context, guildID, input string, withThreads bool) (discord.Channel, error) {
 	chs, err := a.channels(ctx, guildID)
 	if err != nil {
 		return discord.Channel{}, err
@@ -363,19 +364,19 @@ func (a *app) resolveChannel(ctx context.Context, guildID, input string, withThr
 	}
 	// An id we do not know: it may be a thread or a channel outside the
 	// cached list. Ask Discord for it.
-	c, _, err := a.client()
+	c, _, err := a.Client()
 	if err != nil {
 		return discord.Channel{}, err
 	}
 	ch, err := c.Channel(ctx, m.ID)
 	if err != nil {
 		if discord.IsNotFound(err) {
-			return discord.Channel{}, Errorf(ExitNotFound, "channel %q not found", input).WithHint("Run 'discord channel list' to see the channels in this guild.")
+			return discord.Channel{}, cliruntime.Errorf(cliruntime.ExitNotFound, "channel %q not found", input).WithHint("Run 'discord channel list' to see the channels in this guild.")
 		}
-		return discord.Channel{}, a.apiError(err)
+		return discord.Channel{}, err
 	}
 	if ch.GuildID != "" && ch.GuildID != guildID {
-		return discord.Channel{}, Errorf(ExitNotFound, "channel %q belongs to another guild", input)
+		return discord.Channel{}, cliruntime.Errorf(cliruntime.ExitNotFound, "channel %q belongs to another guild", input)
 	}
 	return *ch, nil
 }

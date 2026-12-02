@@ -1,15 +1,15 @@
-package cli
+package commands
 
 import (
 	"context"
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/discord"
 	"github.com/poamslayer/discord-cli/internal/export"
 	"github.com/poamslayer/discord-cli/internal/resolve"
 	"github.com/poamslayer/discord-cli/internal/search"
-	"github.com/poamslayer/discord-cli/internal/term"
 )
 
 // messageReadJSON is the JSON document a message read emits: the compact
@@ -22,7 +22,7 @@ type messageReadJSON struct {
 	Messages []compactMessageJSON `json:"messages"`
 }
 
-func (a *app) messageCommands() []*cobra.Command {
+func (a *commandSet) messageCommands() []*cobra.Command {
 	var (
 		guild, channel string
 		around         int
@@ -58,12 +58,12 @@ you get.`,
 	return []*cobra.Command{read}
 }
 
-func (a *app) messageRead(cmd *cobra.Command, id, guildFlag, channelFlag string, n int) error {
+func (a *commandSet) messageRead(cmd *cobra.Command, id, guildFlag, channelFlag string, n int) error {
 	if n < 0 {
-		return UsageError("--context cannot be negative")
+		return cliruntime.UsageError("--context cannot be negative")
 	}
 	if !resolve.IsID(id) {
-		return UsageError("%q is not a message id", id).
+		return cliruntime.UsageError("%q is not a message id", id).
 			WithHint("Message ids are numeric. Every match from 'discord export search' and 'discord guild search' carries one.")
 	}
 	if loc := a.locateMessage(id); loc != nil {
@@ -75,7 +75,7 @@ func (a *app) messageRead(cmd *cobra.Command, id, guildFlag, channelFlag string,
 // locateMessage finds the export holding a message id: through the search
 // index when it covers every export on disk, and by reading the exports
 // otherwise, the way local search degrades. nil means no export holds it.
-func (a *app) locateMessage(id string) *search.Location {
+func (a *commandSet) locateMessage(id string) *search.Location {
 	items := a.allExports()
 	if len(items) == 0 {
 		return nil
@@ -86,7 +86,7 @@ func (a *app) locateMessage(id string) *search.Location {
 		if err == nil {
 			return loc
 		}
-		a.notice("Search index failed (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
+		a.Notice("Search index failed (%v); scanning exports instead. Run 'discord cache rebuild' to repair it.", err)
 	}
 	return search.ScanLocate(items, id)
 }
@@ -94,10 +94,10 @@ func (a *app) locateMessage(id string) *search.Location {
 // messageFromExport reads the message and its neighbours out of the export
 // that holds it. Exports store messages oldest first, so the window is a
 // slice of the file.
-func (a *app) messageFromExport(loc *search.Location, id string, n int) error {
+func (a *commandSet) messageFromExport(loc *search.Location, id string, n int) error {
 	h, raws, err := export.Read(loc.File)
 	if err != nil {
-		return Errorf(ExitUnexpected, "reading %s: %v", a.shortPath(loc.File), err)
+		return cliruntime.Errorf(cliruntime.ExitUnexpected, "reading %s: %v", a.shortPath(loc.File), err)
 	}
 	at := -1
 	for i, raw := range raws {
@@ -107,7 +107,7 @@ func (a *app) messageFromExport(loc *search.Location, id string, n int) error {
 		}
 	}
 	if at < 0 {
-		return Errorf(ExitNotFound, "message %s is no longer in %s", id, a.shortPath(loc.File)).
+		return cliruntime.Errorf(cliruntime.ExitNotFound, "message %s is no longer in %s", id, a.shortPath(loc.File)).
 			WithHint("The export changed after it was indexed. Run 'discord cache rebuild' and try again.")
 	}
 	lo, hi := max(at-n, 0), min(at+n, len(raws)-1)
@@ -140,24 +140,24 @@ func (a *app) messageFromExport(loc *search.Location, id string, n int) error {
 // not necessarily what it stored, so it is never quoted here; the same
 // wording covers a native export with no date range at all, rather than
 // rendering shortDate's "-" inside the sentence.
-func (a *app) noticeExportSource(file string, h *export.Header) {
+func (a *commandSet) noticeExportSource(file string, h *export.Header) {
 	if h.Dialect == export.Native && h.DateRange.Before != nil {
-		a.notice("Read from the export at %s, which covers messages up to %s. Newer messages are not in it.", a.shortPath(file), shortDate(h.DateRange.Before))
+		a.Notice("Read from the export at %s, which covers messages up to %s. Newer messages are not in it.", a.shortPath(file), shortDate(h.DateRange.Before))
 		return
 	}
-	a.notice("Read from the export at %s. It may not hold newer messages.", a.shortPath(file))
+	a.Notice("Read from the export at %s. It may not hold newer messages.", a.shortPath(file))
 }
 
 // messageFromDiscord fetches the message and its neighbours from Discord,
 // which needs the channel: a message id alone is not an address there.
-func (a *app) messageFromDiscord(ctx context.Context, id, guildFlag, channelFlag string, n int) error {
+func (a *commandSet) messageFromDiscord(ctx context.Context, id, guildFlag, channelFlag string, n int) error {
 	if channelFlag == "" {
-		return Errorf(ExitNotFound, "message %s is in no export on disk, and no channel was given", id).
+		return cliruntime.Errorf(cliruntime.ExitNotFound, "message %s is in no export on disk, and no channel was given", id).
 			WithHint("Name the channel with --channel <name or id>, or export the channel it is in with 'discord channel export <channel>' and read it again.")
 	}
 	want := 2*n + 1
 	if want > discord.MessagePage {
-		return UsageError("--context above %d needs the message to be in an export; Discord returns at most %d messages around one", (discord.MessagePage-1)/2, discord.MessagePage).
+		return cliruntime.UsageError("--context above %d needs the message to be in an export; Discord returns at most %d messages around one", (discord.MessagePage-1)/2, discord.MessagePage).
 			WithHint("Run 'discord channel export %s' once, then read the message again.", channelFlag)
 	}
 	if want < 3 {
@@ -188,13 +188,13 @@ func (a *app) messageFromDiscord(ctx context.Context, id, guildFlag, channelFlag
 		out.Guild = &namedJSON{ID: g.ID, Name: g.Name}
 		out.Channel = namedJSON{ID: ch.ID, Name: ch.Name, Type: intPtr(ch.Type)}
 	}
-	c, _, err := a.client()
+	c, _, err := a.Client()
 	if err != nil {
 		return err
 	}
 	page, err := c.Messages(ctx, channelID, want, "", "", id)
 	if err != nil {
-		return a.apiError(err)
+		return err
 	}
 	// newest first -> oldest first
 	for i, j := 0, len(page)-1; i < j; i, j = i+1, j-1 {
@@ -208,27 +208,27 @@ func (a *app) messageFromDiscord(ctx context.Context, id, guildFlag, channelFlag
 		}
 	}
 	if at < 0 {
-		return Errorf(ExitNotFound, "message %s is not in channel %s", id, channelFlag).
+		return cliruntime.Errorf(cliruntime.ExitNotFound, "message %s is not in channel %s", id, channelFlag).
 			WithHint("Check the id and the channel; the account can only read messages in channels it can see.")
 	}
 	lo, hi := max(at-n, 0), min(at+n, len(page)-1)
-	a.notice("Fetched from Discord.")
+	a.Notice("Fetched from Discord.")
 	return a.writeMessageRead(out, page[lo:hi+1], id)
 }
 
 // writeMessageRead prints the window, marking the message that was asked
 // for: a leading > on its timestamp line, or "match": true in JSON.
-func (a *app) writeMessageRead(out messageReadJSON, ms []discord.Message, id string) error {
-	if a.flags.JSON {
+func (a *commandSet) writeMessageRead(out messageReadJSON, ms []discord.Message, id string) error {
+	if a.Options.JSON {
 		out.Messages = compactMessages(ms)
 		for i := range out.Messages {
 			if out.Messages[i].ID == id {
 				out.Messages[i].Match = true
 			}
 		}
-		return term.WriteJSON(a.stdout(), out)
+		return a.WriteJSON(out)
 	}
-	if a.flags.Compact {
+	if a.Options.Compact {
 		gslug := ""
 		if out.Guild != nil {
 			gslug = resolve.Key(out.Guild.Name)
@@ -241,7 +241,7 @@ func (a *app) writeMessageRead(out messageReadJSON, ms []discord.Message, id str
 		for i, m := range ms {
 			// An agent opens a message to read it, so the one it asked for
 			// is never cut; the context around it stays at --width.
-			rows[i] = compactRow{GuildSlug: gslug, ChannelSlug: cslug, ID: m.ID, Timestamp: m.Timestamp, Author: m.Author.DisplayName(), Content: m.Content, Full: a.flags.Agent && m.ID == id}
+			rows[i] = compactRow{GuildSlug: gslug, ChannelSlug: cslug, ID: m.ID, Timestamp: m.Timestamp, Author: m.Author.DisplayName(), Content: m.Content, Full: a.Options.Agent && m.ID == id}
 		}
 		a.writeCompact(rows)
 		return nil

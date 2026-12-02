@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/discord"
 	"github.com/poamslayer/discord-cli/internal/export"
 	"github.com/poamslayer/discord-cli/internal/resolve"
@@ -41,18 +42,14 @@ func toDMJSON(d discord.DMChannel) dmJSON {
 }
 
 // dms returns the DM list, from the lookup cache when fresh.
-func (a *app) dms(ctx context.Context) ([]discord.DMChannel, error) {
+func (a *commandSet) dms(ctx context.Context) ([]discord.DMChannel, error) {
 	var out []discord.DMChannel
 	_, err := a.lookupCache().Get("dms", func() (any, error) {
-		c, _, err := a.client()
+		c, _, err := a.Client()
 		if err != nil {
 			return nil, err
 		}
-		ds, err := c.DMs(ctx)
-		if err != nil {
-			return nil, a.apiError(err)
-		}
-		return ds, nil
+		return c.DMs(ctx)
 	}, &out)
 	return out, err
 }
@@ -60,7 +57,7 @@ func (a *app) dms(ctx context.Context) ([]discord.DMChannel, error) {
 // resolveDM turns a name or id into a DM: the other participant's username
 // (or display name) for a DM, the group name or any participant for a
 // group DM.
-func (a *app) resolveDM(ctx context.Context, input string) (discord.DMChannel, error) {
+func (a *commandSet) resolveDM(ctx context.Context, input string) (discord.DMChannel, error) {
 	ds, err := a.dms(ctx)
 	if err != nil {
 		return discord.DMChannel{}, err
@@ -89,10 +86,10 @@ func (a *app) resolveDM(ctx context.Context, input string) (discord.DMChannel, e
 			return d, nil
 		}
 	}
-	return discord.DMChannel{}, Errorf(ExitNotFound, "DM %q not found", input).WithHint("Run 'discord dm list' to see your DMs; use --no-cache if it is new.")
+	return discord.DMChannel{}, cliruntime.Errorf(cliruntime.ExitNotFound, "DM %q not found", input).WithHint("Run 'discord dm list' to see your DMs; use --no-cache if it is new.")
 }
 
-func (a *app) dmCommands() []*cobra.Command {
+func (a *commandSet) dmCommands() []*cobra.Command {
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List your DMs and group DMs with the other participants",
@@ -102,12 +99,12 @@ func (a *app) dmCommands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.flags.JSON {
+			if a.Options.JSON {
 				out := make([]dmJSON, 0, len(ds))
 				for _, d := range ds {
 					out = append(out, toDMJSON(d))
 				}
-				return term.WriteJSON(a.stdout(), out)
+				return a.WriteJSON(out)
 			}
 			rows := make([][]string, 0, len(ds))
 			for _, d := range ds {
@@ -122,7 +119,7 @@ func (a *app) dmCommands() []*cobra.Command {
 				}
 				rows = append(rows, []string{j.Name, j.Type, strings.Join(parts, ", "), d.ID})
 			}
-			a.writeTable([]term.Column{{Header: "NAME"}, {Header: "TYPE"}, {Header: "PARTICIPANTS"}, {Header: "ID"}}, rows)
+			a.WriteTable([]term.Column{{Header: "NAME"}, {Header: "TYPE"}, {Header: "PARTICIPANTS"}, {Header: "ID"}}, rows)
 			return nil
 		},
 	}
@@ -191,30 +188,30 @@ type dmMessagesJSON struct {
 	Messages []compactMessageJSON `json:"messages"`
 }
 
-func (a *app) dmRead(cmd *cobra.Command, input string, limit int) error {
+func (a *commandSet) dmRead(cmd *cobra.Command, input string, limit int) error {
 	ctx := cmd.Context()
 	if limit <= 0 {
-		return UsageError("--limit must be at least 1")
+		return cliruntime.UsageError("--limit must be at least 1")
 	}
 	d, err := a.resolveDM(ctx, input)
 	if err != nil {
 		return err
 	}
-	c, _, err := a.client()
+	c, _, err := a.Client()
 	if err != nil {
 		return err
 	}
 	ms, err := c.Recent(ctx, d.ID, limit)
 	if err != nil {
-		return a.apiError(err)
+		return err
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), dmMessagesJSON{
+	if a.Options.JSON {
+		return a.WriteJSON(dmMessagesJSON{
 			Channel:  namedJSON{ID: d.ID, Name: d.DisplayName(), Type: intPtr(d.Type)},
 			Messages: compactMessages(ms),
 		})
 	}
-	if a.flags.Compact {
+	if a.Options.Compact {
 		gslug, cslug := resolve.Key(export.DMGuildName), resolve.Key(d.DisplayName())
 		rows := make([]compactRow, len(ms))
 		for i, m := range ms {
@@ -224,7 +221,7 @@ func (a *app) dmRead(cmd *cobra.Command, input string, limit int) error {
 		return nil
 	}
 	if len(ms) == 0 {
-		fmt.Fprintf(a.stdout(), "No messages with %s.\n", d.DisplayName())
+		fmt.Fprintf(a.Env.Stdout, "No messages with %s.\n", d.DisplayName())
 		return nil
 	}
 	a.messageWriter().writeAll(ms)
@@ -237,10 +234,10 @@ type dmSearchJSON struct {
 	Messages     []json.RawMessage `json:"messages"`
 }
 
-func (a *app) dmSearch(cmd *cobra.Command, input, query, afterFlag, beforeFlag string, limit int) error {
+func (a *commandSet) dmSearch(cmd *cobra.Command, input, query, afterFlag, beforeFlag string, limit int) error {
 	ctx := cmd.Context()
 	if limit <= 0 {
-		return UsageError("--limit must be at least 1")
+		return cliruntime.UsageError("--limit must be at least 1")
 	}
 	after, err := parseDate("after", afterFlag)
 	if err != nil {
@@ -254,25 +251,25 @@ func (a *app) dmSearch(cmd *cobra.Command, input, query, afterFlag, beforeFlag s
 	if err != nil {
 		return err
 	}
-	c, _, err := a.client()
+	c, _, err := a.Client()
 	if err != nil {
 		return err
 	}
 	pages := 0
 	history, err := c.History(ctx, d.ID, "", func(page []discord.Message, total int) {
 		pages++
-		if a.env.StderrIsTerminal {
-			fmt.Fprintf(a.stderr(), "\rFetching history... %d messages", total)
+		if a.Env.StderrIsTerminal {
+			fmt.Fprintf(a.Env.Stderr, "\rFetching history... %d messages", total)
 		}
 	})
-	if a.env.StderrIsTerminal && pages > 0 {
-		fmt.Fprint(a.stderr(), "\r\033[K")
+	if a.Env.StderrIsTerminal && pages > 0 {
+		fmt.Fprint(a.Env.Stderr, "\r\033[K")
 	}
 	if err != nil {
-		return a.apiError(err)
+		return err
 	}
 	if pages > 1 {
-		a.notice("Searched all %d messages of this DM; Discord has no search for DMs. For repeated searches run 'discord dm export %q' once, then 'discord export search'.", len(history), d.DisplayName())
+		a.Notice("Searched all %d messages of this DM; Discord has no search for DMs. For repeated searches run 'discord dm export %q' once, then 'discord export search'.", len(history), d.DisplayName())
 	}
 	q := search.Query{Terms: search.Terms(query), After: after, Before: before}
 	var matches []discord.Message
@@ -286,18 +283,18 @@ func (a *app) dmSearch(cmd *cobra.Command, input, query, afterFlag, beforeFlag s
 	if len(shown) > limit {
 		shown = shown[:limit]
 	}
-	if a.flags.JSON {
-		return term.WriteJSON(a.stdout(), dmSearchJSON{
+	if a.Options.JSON {
+		return a.WriteJSON(dmSearchJSON{
 			Channel:      namedJSON{ID: d.ID, Name: d.DisplayName(), Type: intPtr(d.Type)},
 			TotalMatches: len(matches),
 			Messages:     rawMessages(shown),
 		})
 	}
 	if len(matches) == 0 {
-		fmt.Fprintf(a.stdout(), "No matches for %q with %s.\n", query, d.DisplayName())
+		fmt.Fprintf(a.Env.Stdout, "No matches for %q with %s.\n", query, d.DisplayName())
 		return nil
 	}
-	fmt.Fprintf(a.stdout(), "%s\n\n", a.out.Dim(fmt.Sprintf("%s with %s (showing %d, newest first)", plural(len(matches), "match"), d.DisplayName(), len(shown))))
+	fmt.Fprintf(a.Env.Stdout, "%s\n\n", a.Style.Dim(fmt.Sprintf("%s with %s (showing %d, newest first)", plural(len(matches), "match"), d.DisplayName(), len(shown))))
 	a.messageWriter().writeAll(shown)
 	return nil
 }

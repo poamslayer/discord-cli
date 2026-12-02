@@ -1,4 +1,4 @@
-package cli
+package commands
 
 import (
 	"context"
@@ -8,45 +8,38 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/poamslayer/discord-cli/internal/cli/runtime"
 	"github.com/poamslayer/discord-cli/internal/discord"
 	"github.com/poamslayer/discord-cli/internal/resolve"
 	"github.com/poamslayer/discord-cli/internal/store"
 )
 
-func (a *app) lookupCache() store.LookupCache {
-	return store.LookupCache{Dir: a.paths().LookupCacheDir(), Now: a.env.Now, Bypass: a.flags.NoCache}
+func (a *commandSet) lookupCache() store.LookupCache {
+	return store.LookupCache{Dir: a.Paths().LookupCacheDir(), Now: a.Env.Now, Bypass: a.Options.NoCache}
 }
 
 // guilds returns the account's guilds, from the lookup cache when fresh.
-func (a *app) guilds(ctx context.Context) ([]discord.Guild, error) {
+func (a *commandSet) guilds(ctx context.Context) ([]discord.Guild, error) {
 	var out []discord.Guild
 	_, err := a.lookupCache().Get("guilds", func() (any, error) {
-		c, _, err := a.client()
+		c, _, err := a.Client()
 		if err != nil {
 			return nil, err
 		}
-		gs, err := c.Guilds(ctx)
-		if err != nil {
-			return nil, a.apiError(err)
-		}
-		return gs, nil
+		return c.Guilds(ctx)
 	}, &out)
 	return out, err
 }
 
 // channels returns a guild's channel list, from the lookup cache when fresh.
-func (a *app) channels(ctx context.Context, guildID string) ([]discord.Channel, error) {
+func (a *commandSet) channels(ctx context.Context, guildID string) ([]discord.Channel, error) {
 	var out []discord.Channel
 	_, err := a.lookupCache().Get("channels-"+guildID, func() (any, error) {
-		c, _, err := a.client()
+		c, _, err := a.Client()
 		if err != nil {
 			return nil, err
 		}
-		chs, err := c.Channels(ctx, guildID)
-		if err != nil {
-			return nil, a.apiError(err)
-		}
-		return chs, nil
+		return c.Channels(ctx, guildID)
 	}, &out)
 	return out, err
 }
@@ -58,23 +51,23 @@ func addGuildFlag(cmd *cobra.Command, dst *string) {
 
 // guildArg picks the guild from --guild, else the configured default, else a
 // usage error.
-func (a *app) guildArg(flag string) (string, error) {
+func (a *commandSet) guildArg(flag string) (string, error) {
 	if flag != "" {
 		return flag, nil
 	}
-	cfg, err := store.LoadConfig(a.paths())
+	cfg, err := store.LoadConfig(a.Paths())
 	if err != nil {
 		return "", err
 	}
 	if cfg.DefaultGuild != "" {
 		return cfg.DefaultGuild, nil
 	}
-	return "", UsageError("no guild given and no default guild configured").
+	return "", cliruntime.UsageError("no guild given and no default guild configured").
 		WithHint("Pass --guild <name or id>, or run 'discord config set default-guild <name>' once.")
 }
 
 // resolveGuild turns a name or id into a guild.
-func (a *app) resolveGuild(ctx context.Context, input string) (discord.Guild, error) {
+func (a *commandSet) resolveGuild(ctx context.Context, input string) (discord.Guild, error) {
 	gs, err := a.guilds(ctx)
 	if err != nil {
 		return discord.Guild{}, err
@@ -93,25 +86,25 @@ func (a *app) resolveGuild(ctx context.Context, input string) (discord.Guild, er
 		}
 	}
 	// A numeric id not in the list: ask Discord directly.
-	c, _, err := a.client()
+	c, _, err := a.Client()
 	if err != nil {
 		return discord.Guild{}, err
 	}
 	g, err := c.Guild(ctx, m.ID)
 	if err != nil {
 		if discord.IsNotFound(err) {
-			return discord.Guild{}, Errorf(ExitNotFound, "guild %q not found", input).WithHint("Run 'discord guild list' to see the guilds this account belongs to.")
+			return discord.Guild{}, cliruntime.Errorf(cliruntime.ExitNotFound, "guild %q not found", input).WithHint("Run 'discord guild list' to see the guilds this account belongs to.")
 		}
-		return discord.Guild{}, a.apiError(err)
+		return discord.Guild{}, err
 	}
 	return *g, nil
 }
 
 // resolveError maps resolver errors to exit 4 with suggestions.
-func (a *app) resolveError(err error, listCmd string) error {
+func (a *commandSet) resolveError(err error, listCmd string) error {
 	var nf *resolve.NotFoundError
 	if errors.As(err, &nf) {
-		e := Errorf(ExitNotFound, "%s", nf.Error())
+		e := cliruntime.Errorf(cliruntime.ExitNotFound, "%s", nf.Error())
 		if len(nf.Suggestions) > 0 {
 			e.Hint = "Did you mean: " + strings.Join(nf.Suggestions, ", ") + "?"
 		} else {
@@ -121,7 +114,7 @@ func (a *app) resolveError(err error, listCmd string) error {
 	}
 	var amb *resolve.AmbiguousError
 	if errors.As(err, &amb) {
-		return Errorf(ExitNotFound, "%s", amb.Error()).WithHint("Use the id to pick one.")
+		return cliruntime.Errorf(cliruntime.ExitNotFound, "%s", amb.Error()).WithHint("Use the id to pick one.")
 	}
 	return err
 }

@@ -309,7 +309,7 @@ DISCORD_CLI_LIVE_TEST=1 DISCORD_TOKEN=... go test ./internal/smoke/
 
 CI runs `gofmt -l .`, `go vet ./...`, `go test -race ./...`, and a `CGO_ENABLED=0 go build ./...` on every pull request. Pushing a tag like `v0.1.0` builds the release binaries for macOS, Linux, and Windows on amd64 and arm64, with a `checksums.txt`, and publishes a GitHub Release. The install script's tests run it against a local fake release server.
 
-The glossary is in `CONTEXT.md` and the design decisions are under `docs/adr/`. The Node.js CLI this replaces is kept under `legacy/node/` for reference.
+See the [architecture guide](docs/architecture.md) for the command and runtime boundaries. The glossary is in `CONTEXT.md` and the design decisions are under `docs/adr/`. The Node.js CLI this replaces is kept under `legacy/node/` for reference.
 
 ## License
 

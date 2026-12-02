@@ -1,6 +1,7 @@
-package cli
+package cliruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,6 +47,20 @@ func (e *ExitError) WithHint(format string, args ...any) *ExitError {
 // UsageError is an ExitError with the usage code.
 func UsageError(format string, args ...any) *ExitError {
 	return Errorf(ExitUsage, format, args...)
+}
+
+// Finish renders the command error, if any, and returns its process exit code.
+func (a *Invocation) Finish(err error) int {
+	if err == nil {
+		return ExitOK
+	}
+	if errors.Is(err, context.Canceled) {
+		a.Notice("discord: interrupted")
+		return ExitUnexpected
+	}
+	err = MapAPIError(err)
+	fmt.Fprint(a.Env.Stderr, humanError(err))
+	return exitCode(err, a.started)
 }
 
 // exitCode maps any error to the code the process should exit with.
