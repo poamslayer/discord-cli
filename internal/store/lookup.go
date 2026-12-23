@@ -18,16 +18,17 @@ type lookupEntry struct {
 
 // LookupCache stores short-lived lists used to turn names into ids.
 type LookupCache struct {
-	Dir    string
-	Now    func() time.Time
-	Bypass bool // --no-cache: always fetch, but still store
+	Dir      string
+	Now      func() time.Time
+	Disabled bool // isolate OAuth requests from the legacy account cache
+	Bypass   bool // --no-cache: always fetch, but still store
 }
 
 // Get returns the cached value for name when it is younger than the TTL,
 // or fetches, stores, and returns a fresh one.
 func (l LookupCache) Get(name string, fetch func() (any, error), out any) (fromCache bool, err error) {
 	path := filepath.Join(l.Dir, name+".json")
-	if !l.Bypass {
+	if !l.Disabled && !l.Bypass {
 		if b, err := os.ReadFile(path); err == nil {
 			var e lookupEntry
 			if json.Unmarshal(b, &e) == nil && l.Now().Sub(e.FetchedAt) < LookupTTL && l.Now().After(e.FetchedAt.Add(-time.Minute)) {
@@ -47,6 +48,9 @@ func (l LookupCache) Get(name string, fetch func() (any, error), out any) (fromC
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return false, err
+	}
+	if l.Disabled {
+		return false, nil
 	}
 	b, err := json.MarshalIndent(lookupEntry{FetchedAt: l.Now(), Data: data}, "", "  ")
 	if err != nil {

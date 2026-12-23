@@ -58,7 +58,7 @@ func (a *Invocation) Finish(err error) int {
 		a.Notice("discord: interrupted")
 		return ExitUnexpected
 	}
-	err = MapAPIError(err)
+	err = a.mapRequestError(err)
 	fmt.Fprint(a.Env.Stderr, humanError(err))
 	return exitCode(err, a.started)
 }

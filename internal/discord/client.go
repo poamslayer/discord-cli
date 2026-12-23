@@ -146,6 +146,10 @@ func (c *Client) CurrentUser(ctx context.Context) (*User, error) {
 		c.userErr = ErrBotToken
 		return nil, ErrBotToken
 	}
+	if strings.TrimSpace(u.ID) == "" {
+		c.userErr = errors.New("Discord returned no account ID from /users/@me; authentication could not be verified")
+		return nil, c.userErr
+	}
 	c.user = &u
 	return c.user, nil
 }

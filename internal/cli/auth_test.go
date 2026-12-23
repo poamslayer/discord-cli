@@ -331,3 +331,72 @@ func TestEveryRequestCarriesBrowserHeaders(t *testing.T) {
 		t.Errorf("method %s", reqs[0].Method)
 	}
 }
+
+func TestAuthRequiresAccountID(t *testing.T) {
+	for _, body := range []string{"", "null", "{}", `{"username":"tester"}`} {
+		r := clitest.NewRunner(t)
+		r.Fake.Queue("/users/@me", clitest.Response{Status: 200, Body: body})
+		res := r.Run("auth", "status", "--json")
+		if res.ExitCode == 0 || res.Stdout != "" || !strings.Contains(res.Stderr, "account ID") {
+			t.Fatalf("%q: %+v", body, res)
+		}
+	}
+}
+
+func TestOAuthOverridesFileAndCachedGuilds(t *testing.T) {
+	r := clitest.NewRunner(t)
+	r.Fake.Queue("/users/@me/guilds", clitest.Response{Status: 200, Body: "[]"}, clitest.Response{Status: 200, Body: `[{"id":"42","name":"OAuth guild"}]`})
+	if res := r.Run("guild", "list"); res.ExitCode != 0 {
+		t.Fatal(res.Stderr)
+	}
+	r.Env["DISCORD_OAUTH_TOKEN"] = "access-test"
+	res := r.Run("guild", "list", "--json")
+	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "OAuth guild") || strings.Contains(res.Stdout+res.Stderr, "access-test") {
+		t.Fatalf("%+v", res)
+	}
+	for _, path := range []string{"/users/@me", "/users/@me/guilds"} {
+		reqs := r.Fake.RequestsTo(path)
+		if len(reqs) != 2 || reqs[1].Header.Get("Authorization") != "Bearer access-test" || reqs[1].Header.Get("X-Super-Properties") != "" {
+			t.Errorf("unexpected OAuth request for %s", path)
+		}
+	}
+}
+
+func TestEnvironmentTokenOverridesSavedFile(t *testing.T) {
+	r := clitest.NewRunner(t)
+	r.Env["DISCORD_TOKEN"] = "fresh-test"
+	r.Fake.Queue("/users/@me", clitest.Response{Status: 401, Body: "{}"})
+	res := r.Run("auth", "status")
+	if res.ExitCode != 3 || !strings.Contains(res.Stderr, "overrides the saved token file") || !strings.Contains(res.Stderr, "/users/@me") || strings.Contains(res.Stderr, "fresh-test") {
+		t.Fatalf("%+v", res)
+	}
+	reqs := r.Fake.RequestsTo("/users/@me")
+	if len(reqs) != 1 || reqs[0].Header.Get("Authorization") != "fresh-test" {
+		t.Fatalf("env token was not sent: %+v", reqs)
+	}
+}
+
+func TestRejectedSavedFileIsNamed(t *testing.T) {
+	r := clitest.NewRunner(t)
+	removeToken(t, r)
+	if err := os.WriteFile(filepath.Join(r.Home.ToolConfigDir(), "token"), []byte("stale-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.Fake.Queue("/users/@me", clitest.Response{Status: 401, Body: "{}"})
+	res := r.Run("auth", "status")
+	if res.ExitCode != 3 || !strings.Contains(res.Stderr, "saved token file") || !strings.Contains(res.Stderr, "/users/@me") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestOAuthDeniedDoesNotRetryLegacyCredentials(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		r := clitest.NewRunner(t)
+		r.Env["DISCORD_OAUTH_TOKEN"] = "private-test"
+		r.Fake.Queue("/users/@me/guilds", clitest.Response{Status: status, Body: "{}"})
+		res := r.Run("guild", "list")
+		if res.ExitCode != 3 || !strings.Contains(res.Stderr, "/users/@me/guilds") || strings.Contains(res.Stderr, "private-test") || len(r.Fake.RequestsTo("/users/@me/guilds")) != 1 {
+			t.Fatalf("%+v", res)
+		}
+	}
+}

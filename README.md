@@ -72,9 +72,15 @@ After an upgrade, re-install the agent skill if you use it (see Agent skill).
 
 ## First run
 
-### Set your token
+### OAuth for account and server lists
 
-The tool needs your user token. This is the credential your own Discord account uses. You can copy it from the Discord web client: open your browser's developer tools, look at the network requests the client makes, and read the `Authorization` header from one of them. DiscordChatExporter's [token guide](https://github.com/Tyrrrz/DiscordChatExporter/blob/master/.docs/Token-and-IDs.md) shows each step with screenshots.
+Inject a Discord OAuth2 access token as `DISCORD_OAUTH_TOKEN` through your secret manager. Supply the raw access token without the Bearer prefix. The CLI adds that prefix and bypasses both other credentials and the lookup cache. Use the [Discord OAuth2 authorization flow](https://docs.discord.com/developers/topics/oauth2) with the `identify` scope for `discord auth status` and both `identify` and `guilds` for `discord guild list`. These scopes do not grant message access. The CLI does not issue or refresh OAuth tokens.
+
+Signing in to Discord does not refresh CLI credentials. A 401 identifies the failing endpoint and which credential failed (`DISCORD_OAUTH_TOKEN`, `DISCORD_TOKEN`, or the saved file). The CLI does not retry with another account.
+
+### Legacy user token
+
+[Discord prohibits automating normal user accounts](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots) and may terminate accounts for doing so.
 
 Store it in a file only you can read:
 
@@ -94,7 +100,7 @@ Check that Discord accepts it:
 discord auth status
 ```
 
-The token file lives in your config directory (see Data locations). `DISCORD_TOKEN` in the environment still works as a fallback. The tool prints a one-line notice suggesting `auth set` when it uses it. Bot tokens are refused with exit code 3.
+The token file lives in your config directory (see Data locations). `DISCORD_TOKEN` in the environment takes precedence over the token file, so you can try a fresh token without deleting or rewriting the saved one; the tool prints a one-line notice when it uses the environment variable. Bot tokens are refused with exit code 3.
 
 ### Set a default guild
 
