@@ -60,6 +60,10 @@ var encodedSuperProperties = func() string {
 func Headers(token, timezone string) http.Header {
 	h := http.Header{}
 	h.Set("Authorization", token)
+	if strings.HasPrefix(token, "Bearer ") {
+		h.Set("User-Agent", "DiscordBot (https://github.com/poamslayer/discord-cli, 0.4)")
+		return h
+	}
 	h.Set("User-Agent", userAgent)
 	h.Set("X-Super-Properties", encodedSuperProperties)
 	h.Set("X-Discord-Locale", "en-US")

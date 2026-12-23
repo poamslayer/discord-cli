@@ -111,6 +111,9 @@ func (a *commandSet) authStatus(cmd *cobra.Command) error {
 		return a.WriteJSON(out)
 	}
 	sourceText := "DISCORD_TOKEN in the environment"
+	if src == store.TokenFromOAuth {
+		sourceText = "DISCORD_OAUTH_TOKEN in the environment"
+	}
 	if src == store.TokenFromFile {
 		sourceText = "token file " + out.Path
 	}

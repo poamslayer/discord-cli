@@ -15,7 +15,7 @@ import (
 )
 
 func (a *commandSet) lookupCache() store.LookupCache {
-	return store.LookupCache{Dir: a.Paths().LookupCacheDir(), Now: a.Env.Now, Bypass: a.Options.NoCache}
+	return store.LookupCache{Dir: a.Paths().LookupCacheDir(), Now: a.Env.Now, Bypass: a.Options.NoCache, Disabled: a.OAuthEnabled()}
 }
 
 // guilds returns the account's guilds, from the lookup cache when fresh.
